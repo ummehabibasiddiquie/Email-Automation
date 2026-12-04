@@ -1,0 +1,25 @@
+/**************************************************
+ * GLOBAL CONFIG (DO NOT DUPLICATE ANYWHERE ELSE)
+ **************************************************/
+
+// Master Spreadsheet
+const MASTER_SPREADSHEET_ID_CONFIG = "1H8nJNImO5ef0ozTlZYLGk40zUvhWEIX-YEHVqk8txZs";
+const MASTER_SPREADSHEET_ID_DATA   = "1ghheb_OE727MfFjDlbhWcQinLT-F_zwuANdoYz2f__g";
+
+// Sheet registry
+const SHEETS = {
+  CLIENT_MASTER_CONTACTS: "Client Master Contacts",
+  WARMUP_MASTER_CONTACTS: "Internal Warmup Master Contacts",
+  CLIENT_SENDING_TEMPLATES: "Client Sending Templates",
+  WARMUP_TEMPLATES: "Internal Warmup Sending Templates",
+  AUTOREPY_CREDENTIALS: "Autoreply Credentials",
+  SCRIPT_SCHEDULER: "Script Scheduler",
+  CLIENT_CONFIG: "Client Sending Config",
+  INTERNAL_WARMUP_CONFIG: "Internal Warmup Sending Config",
+  HOLIDAYS: "Holidays"
+};
+
+// Email settings
+const EMAIL_CONFIG = {
+  BCC: "mfundtfs@gmail.com"
+};

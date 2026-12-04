@@ -1,0 +1,105 @@
+const ACCOUNT_LOG_SHEET = "AccountLog";
+
+/**
+ * IMPORTANT:
+ * This logger writes ONLY in the TIMER SETTINGS spreadsheet (MASTER_SPREADSHEET_ID_CONFIG)
+ */
+
+function getAccountEmail_() {
+  return (Session.getActiveUser().getEmail() || Session.getEffectiveUser().getEmail() || "unknown")
+    .toLowerCase()
+    .trim();
+}
+
+function ensureAccountLogHeader_(sh) {
+  if (sh.getLastRow() > 0) return;
+  sh.appendRow([
+    "EmailId",
+    "Log Date",
+    "Client_send time",
+    "Client_send Status",
+    "Client_send Error message",
+    "Internal_Warmup time",
+    "Internal_Warmup Status",
+    "Internal_Warmup error message",
+    "Auto reply time",
+    "Auto reply Status",
+    "Auto reply error message",
+    "Auto reply count",
+    "Auto reply spam count",
+    "Inbox Export time",
+    "Inbox Export Status",
+    "Inbox Export error message"
+  ]);
+}
+
+function findOrCreateAccountRow_(sh, email) {
+  const lastRow = sh.getLastRow();
+  if (lastRow < 2) {
+    sh.appendRow([email]);
+    return 2;
+  }
+  const emails = sh.getRange(2, 1, lastRow - 1, 1).getValues().flat()
+    .map(v => String(v || "").toLowerCase().trim());
+
+  const idx = emails.indexOf(email);
+  if (idx !== -1) return 2 + idx;
+
+  sh.appendRow([email]);
+  return sh.getLastRow();
+}
+
+/**
+ * scriptKey: "CLIENT_SEND" | "INTERNAL_WARMUP" | "AUTO_REPLY" | "INBOX_EXPORT"
+ * status: "SUCCESS" | "ERROR" | "SKIPPED"
+ * extra: { count?: number } (AUTO_REPLY only)
+ */
+function updateAccountLog_(scriptKey, status, errorMsg, extra) {
+  const ss = SpreadsheetApp.openById(MASTER_SPREADSHEET_ID_CONFIG); // timer settings sheet
+  const sh = ss.getSheetByName(ACCOUNT_LOG_SHEET) || ss.insertSheet(ACCOUNT_LOG_SHEET);
+  ensureAccountLogHeader_(sh);
+
+  const account = getAccountEmail_();
+  const row = findOrCreateAccountRow_(sh, account);
+
+  const now = new Date();
+  const tz = Session.getScriptTimeZone();
+  const logDate = Utilities.formatDate(now, tz, "yyyy-MM-dd");
+
+  const safeErr = (status === "ERROR") ? String(errorMsg || "") : "";
+
+  const COL = {
+    logDate: 2,
+    CLIENT_SEND:     { time: 3, status: 4, err: 5 },
+    INTERNAL_WARMUP: { time: 6, status: 7, err: 8 },
+    AUTO_REPLY:      { time: 9, status: 10, err: 11, count: 12, spamCount: 13 },
+    INBOX_EXPORT: { time: 14, status: 15, err: 16 },
+  };
+
+  const m = COL[scriptKey];
+  if (!m) throw new Error("Unknown scriptKey: " + scriptKey);
+
+  sh.getRange(row, COL.logDate).setValue(logDate);
+
+  // ✅ store real datetime, sheet formatting will show only time
+  sh.getRange(row, m.time).setValue(now);
+
+  sh.getRange(row, m.status).setValue(status);
+  sh.getRange(row, m.err).setValue(safeErr);
+
+    if (scriptKey === "AUTO_REPLY") {
+      // ✅ Only update counts on SUCCESS
+      if (status === "SUCCESS" && extra) {
+        const hasCount = Object.prototype.hasOwnProperty.call(extra, "count");
+        const hasSpamCount = Object.prototype.hasOwnProperty.call(extra, "spamCount");
+
+        if (hasCount) sh.getRange(row, m.count).setValue(Number(extra.count) || 0);
+        if (hasSpamCount) sh.getRange(row, m.spamCount).setValue(Number(extra.spamCount) || 0);
+      }
+    // else: SKIPPED/ERROR -> do not touch count cells
+  }
+
+
+}
+
+

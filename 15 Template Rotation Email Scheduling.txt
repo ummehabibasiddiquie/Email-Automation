@@ -1,0 +1,366 @@
+// =======================
+// CONFIGURATION
+// =======================
+const DATA_SHEET_NAME = "Advisor Contacts";   
+const UNIVERSAL_CONFIG_SHEET_ID = "1FjOUt4EjV3k9ZZfAISg2xMTU-mchsHaS4MxppwLAEsw"; 
+const UNIVERSAL_CONFIG_SHEET_NAME = "Config"; 
+const BCC_EMAIL = "mfundtfs@gmail.com";
+
+// =======================
+// SIGNATURE TEMPLATE
+// =======================
+const SIGNATURE_TEMPLATE = `
+<br><br>
+Best regards,<br>
+<b>{{SenderName}}</b><br>
+on behalf of <b>David Miller</b><br>
+Portfolio Manager, Strategy Shares GOLY ETF<br>
+{{SenderEmail}}
+`;
+
+// =======================
+// 15 EMAIL TEMPLATES
+// =======================
+const TEMPLATES = [
+  {
+    subject: "Income generation inside gold strategies",
+    body: `<div style="font-family: Arial, sans-serif; font-size: 14px; color: #000;">
+Hi <b>{{FirstName}}</b>,<br><br>
+Hope your week is treating you well so far despite the usual market noise.<br><br>
+My name is <b>David Miller</b>, portfolio manager of the <b>Strategy Shares Gold Enhanced Yield ETF (GOLY)</b>. I keep hearing the same feedback from advisors — “Finally, a gold fund that pays me to hold it.” That’s typically where the conversation starts.<br><br>
+I’d love to set up a brief call next week to walk you through how we built GOLY, how advisors are using it inside client portfolios, and why it’s been getting so much attention lately. I promise to keep it concise, useful, and at least mildly entertaining — two out of three is my floor, three out of three is the stretch goal.<br><br>
+Would a quick call next week be worthwhile?<br><br>
+Looking forward to connecting — and hopefully adding something shiny (and yieldy) to your toolkit.
+</div>`
+  },
+  {
+    subject: "How advisors are adding yield to gold allocations",
+    body: `<div style="font-family: Arial, sans-serif; font-size: 14px; color: #000;">
+Hi <b>{{FirstName}}</b>,<br><br>
+I wanted to reach out briefly as the week gets into full swing this Tuesday.<br><br>
+My name is <b>David Miller</b>, portfolio manager of the <b>Strategy Shares Gold Enhanced Yield ETF (GOLY)</b>. Advisors often tell me, “This is the first gold fund that actually pays income.” which usually leads to a worthwhile discussion.<br><br>
+I’d love to set up a brief call next week to walk you through how we built GOLY, how advisors are using it inside client portfolios, and why it’s been getting so much attention lately. I promise to keep it concise, useful, and at least mildly entertaining — two out of three is my floor, three out of three is the stretch goal.<br><br>
+Would a quick call next week be worthwhile?<br><br>
+Looking forward to connecting — and hopefully adding something shiny (and yieldy) to your toolkit.
+</div>`
+  },
+  {
+    subject: "A gold strategy designed for real yield",
+    body: `<div style="font-family: Arial, sans-serif; font-size: 14px; color: #000;">
+Hi <b>{{FirstName}}</b>,<br><br>
+Hope the week is treating you well so far despite the usual market noise.<br><br>
+My name is <b>David Miller</b>, portfolio manager of the <b>Strategy Shares Gold Enhanced Yield ETF (GOLY)</b>. When advisors describe it as “gold exposure that finally pays income,” I usually take that as a good reason to connect.<br><br>
+I’d love to set up a brief call next week to walk you through how we built GOLY, how advisors are using it inside client portfolios, and why it’s been getting so much attention lately. I promise to keep it concise, useful, and at least mildly entertaining — two out of three is my floor, three out of three is the stretch goal.<br><br>
+Would a quick call next week be worthwhile?<br><br>
+Looking forward to connecting — and hopefully adding something shiny (and yieldy) to your toolkit.
+</div>`
+  },
+  {
+    subject: "An income-first view of gold",
+    body: `<div style="font-family: Arial, sans-serif; font-size: 14px; color: #000;">
+Hi <b>{{FirstName}}</b>,<br><br>
+I know Tuesdays can get busy, so I’ll keep this brief.<br><br>
+My name is <b>David Miller</b>, portfolio manager of the <b>Strategy Shares Gold Enhanced Yield ETF (GOLY)</b>. I keep hearing the same feedback from advisors — “Finally, a gold fund that pays me to hold it.” That’s typically where the conversation starts.<br><br>
+I’d love to set up a brief call next week to walk you through how we built GOLY, how advisors are using it inside client portfolios, and why it’s been getting so much attention lately. I promise to keep it concise, useful, and at least mildly entertaining — two out of three is my floor, three out of three is the stretch goal.<br><br>
+Open to a short call next week to see whether this is relevant for your clients?<br><br>
+Looking forward to connecting — and hopefully adding something shiny (and yieldy) to your toolkit.
+</div>`
+  },
+  {
+    subject: "A different way advisors are using gold",
+    body: `<div style="font-family: Arial, sans-serif; font-size: 14px; color: #000;">
+Hi <b>{{FirstName}}</b>,<br><br>
+Just a quick note as the week gets into full swing on Tuesday.<br><br>
+My name is <b>David Miller</b>, portfolio manager of the <b>Strategy Shares Gold Enhanced Yield ETF (GOLY)</b>. When advisors describe it as “gold exposure that finally pays income,” I usually take that as a good reason to connect.<br><br>
+I’d love to set up a brief call next week to walk you through how we built GOLY, how advisors are using it inside client portfolios, and why it’s been getting so much attention lately. I promise to keep it concise, useful, and at least mildly entertaining — two out of three is my floor, three out of three is the stretch goal.<br><br>
+Open to a short call next week to see whether this is relevant for your clients?<br><br>
+Looking forward to connecting — and hopefully adding something shiny (and yieldy) to your toolkit.
+</div>`
+  },
+  {
+    subject: "Your clients like gold — what if it paid them too?",
+    body: `<div style="font-family: Arial, sans-serif; font-size: 14px; color: #000;">
+Hi <b>{{FirstName}}</b>,<br><br>
+I wanted to reach out briefly as the week gets into full swing this Tuesday.<br><br>
+My name is <b>David Miller</b>, portfolio manager of the <b>Strategy Shares Gold Enhanced Yield ETF (GOLY)</b>. When advisors describe it as “gold exposure that finally pays income,” I usually take that as a good reason to connect.<br><br>
+I’d love to set up a brief call next week to walk you through how we built GOLY, how advisors are using it inside client portfolios, and why it’s been getting so much attention lately. I promise to keep it concise, useful, and at least mildly entertaining — two out of three is my floor, three out of three is the stretch goal.<br><br>
+If helpful, I’d be glad to spend a few minutes walking through how this fits into client portfolios.<br><br>
+Looking forward to connecting — and hopefully adding something shiny (and yieldy) to your toolkit.
+</div>`
+  },
+  {
+    subject: "A new angle on gold income",
+    body: `<div style="font-family: Arial, sans-serif; font-size: 14px; color: #000;">
+Hi <b>{{FirstName}}</b>,<br><br>
+Hope you’re having a good Tuesday so far and managing through another active market week.<br><br>
+My name is <b>David Miller</b>, portfolio manager of the <b>Strategy Shares Gold Enhanced Yield ETF (GOLY)</b>. The most common reaction I hear is “This changes how I think about gold in portfolios,” which is why I wanted to reach out.<br><br>
+I’d love to set up a brief call next week to walk you through how we built GOLY, how advisors are using it inside client portfolios, and why it’s been getting so much attention lately. I promise to keep it concise, useful, and at least mildly entertaining — two out of three is my floor, three out of three is the stretch goal.<br><br>
+If helpful, I’d be glad to spend a few minutes walking through how this fits into client portfolios.<br><br>
+Looking forward to connecting — and hopefully adding something shiny (and yieldy) to your toolkit.
+</div>`
+  },
+  {
+    subject: "What makes this gold ETF different",
+    body: `<div style="font-family: Arial, sans-serif; font-size: 14px; color: #000;">
+Hi <b>{{FirstName}}</b>,<br><br>
+Just a quick note as the week gets into full swing on Tuesday.<br><br>
+My name is <b>David Miller</b>, portfolio manager of the <b>Strategy Shares Gold Enhanced Yield ETF (GOLY)</b>. The most common reaction I hear is “This changes how I think about gold in portfolios,” which is why I wanted to reach out.<br><br>
+I’d love to set up a brief call next week to walk you through how we built GOLY, how advisors are using it inside client portfolios, and why it’s been getting so much attention lately. I promise to keep it concise, useful, and at least mildly entertaining — two out of three is my floor, three out of three is the stretch goal.<br><br>
+If this aligns with what you’re seeing in client portfolios, I’m happy to talk.<br><br>
+Looking forward to connecting — and hopefully adding something shiny (and yieldy) to your toolkit.
+</div>`
+  },
+  {
+    subject: "Gold doesn’t usually pay income — this one does",
+    body: `<div style="font-family: Arial, sans-serif; font-size: 14px; color: #000;">
+Hi <b>{{FirstName}}</b>,<br><br>
+I wanted to reach out briefly as the week gets into full swing this Tuesday.<br><br>
+My name is <b>David Miller</b>, portfolio manager of the <b>Strategy Shares Gold Enhanced Yield ETF (GOLY)</b>. I keep hearing the same feedback from advisors — “Finally, a gold fund that pays me to hold it.” That’s typically where the conversation starts.<br><br>
+I’d love to set up a brief call next week to walk you through how we built GOLY, how advisors are using it inside client portfolios, and why it’s been getting so much attention lately. I promise to keep it concise, useful, and at least mildly entertaining — two out of three is my floor, three out of three is the stretch goal.<br><br>
+Would a quick call next week be worthwhile?<br><br>
+Looking forward to connecting — and hopefully adding something shiny (and yieldy) to your toolkit.
+</div>`
+  },
+  {
+    subject: "What advisors are saying about gold + yield",
+    body: `<div style="font-family: Arial, sans-serif; font-size: 14px; color: #000;">
+Hi <b>{{FirstName}}</b>,<br><br>
+Hope the week is treating you well so far despite the usual market noise.<br><br>
+My name is <b>David Miller</b>, portfolio manager of the <b>Strategy Shares Gold Enhanced Yield ETF (GOLY)</b>. I’ve been meaning to reach out because advisors keep telling me, “GOLY is the first gold fund that actually pays me a yield to own it.” I figured that probably makes it worth a quick conversation.<br><br>
+I’d love to set up a brief call next week to walk you through how we built GOLY, how advisors are using it inside client portfolios, and why it’s been getting so much attention lately. I promise to keep it concise, useful, and at least mildly entertaining — two out of three is my floor, three out of three is the stretch goal.<br><br>
+If helpful, I’d be glad to spend a few minutes walking through how this fits into client portfolios.<br><br>
+Looking forward to connecting — and hopefully adding something shiny (and yieldy) to your toolkit.
+</div>`
+  },
+  {
+    subject: "How advisors are modernizing gold exposure",
+    body: `<div style="font-family: Arial, sans-serif; font-size: 14px; color: #000;">
+Hi <b>{{FirstName}}</b>,<br><br>
+I’ll keep this quick — I know Tuesdays tend to fill up fast.<br><br>
+My name is <b>David Miller</b>, portfolio manager of the <b>Strategy Shares Gold Enhanced Yield ETF (GOLY)</b>. When advisors describe it as “gold exposure that finally pays income,” I usually take that as a good reason to connect.<br><br>
+I’d love to set up a brief call next week to walk you through how we built GOLY, how advisors are using it inside client portfolios, and why it’s been getting so much attention lately. I promise to keep it concise, useful, and at least mildly entertaining — two out of three is my floor, three out of three is the stretch goal.<br><br>
+If helpful, I’d be glad to spend a few minutes walking through how this fits into client portfolios.<br><br>
+Looking forward to connecting — and hopefully adding something shiny (and yieldy) to your toolkit.
+</div>`
+  },
+  {
+    subject: "Quick question about gold income strategies",
+    body: `<div style="font-family: Arial, sans-serif; font-size: 14px; color: #000;">
+Hi <b>{{FirstName}}</b>,<br><br>
+Just a quick note as the week gets into full swing on Tuesday.<br><br>
+My name is <b>David Miller</b>, portfolio manager of the <b>Strategy Shares Gold Enhanced Yield ETF (GOLY)</b>. The most common reaction I hear is “This changes how I think about gold in portfolios,” which is why I wanted to reach out.<br><br>
+I’d love to set up a brief call next week to walk you through how we built GOLY, how advisors are using it inside client portfolios, and why it’s been getting so much attention lately. I promise to keep it concise, useful, and at least mildly entertaining — two out of three is my floor, three out of three is the stretch goal.<br><br>
+Open to a short call next week to see whether this is relevant for your clients?<br><br>
+Looking forward to connecting — and hopefully adding something shiny (and yieldy) to your toolkit.
+</div>`
+  },
+  {
+    subject: "Gold exposure that works harder",
+    body: `<div style="font-family: Arial, sans-serif; font-size: 14px; color: #000;">
+Hi <b>{{FirstName}}</b>,<br><br>
+Midweek markets always bring some surprises — hope things are going smoothly on your end this Tuesday.<br><br>
+My name is <b>David Miller</b>, portfolio manager of the <b>Strategy Shares Gold Enhanced Yield ETF (GOLY)</b>. I’ve been meaning to reach out because advisors keep telling me, “GOLY is the first gold fund that actually pays me a yield to own it.” I figured that probably makes it worth a quick conversation.<br><br>
+I’d love to set up a brief call next week to walk you through how we built GOLY, how advisors are using it inside client portfolios, and why it’s been getting so much attention lately. I promise to keep it concise, useful, and at least mildly entertaining — two out of three is my floor, three out of three is the stretch goal.<br><br>
+Happy to connect briefly if this sounds worth exploring.<br><br>
+Looking forward to connecting — and hopefully adding something shiny (and yieldy) to your toolkit.
+</div>`
+  },
+  {
+    subject: "A practical gold idea for client portfolios",
+    body: `<div style="font-family: Arial, sans-serif; font-size: 14px; color: #000;">
+Hi <b>{{FirstName}}</b>,<br><br>
+Hope all is well on your end this Tuesday.<br><br>
+My name is <b>David Miller</b>, portfolio manager of the <b>Strategy Shares Gold Enhanced Yield ETF (GOLY)</b>. I keep hearing the same feedback from advisors — “Finally, a gold fund that pays me to hold it.” That’s typically where the conversation starts.<br><br>
+I’d love to set up a brief call next week to walk you through how we built GOLY, how advisors are using it inside client portfolios, and why it’s been getting so much attention lately. I promise to keep it concise, useful, and at least mildly entertaining — two out of three is my floor, three out of three is the stretch goal.<br><br>
+Would a quick call next week be worthwhile?<br><br>
+Looking forward to connecting — and hopefully adding something shiny (and yieldy) to your toolkit.
+</div>`
+  },
+  {
+    subject: "Gold exposure that actually generates income",
+    body: `<div style="font-family: Arial, sans-serif; font-size: 14px; color: #000;">
+Hi <b>{{FirstName}}</b>,<br><br>
+Hope the week is treating you well so far despite the usual market noise.<br><br>
+My name is <b>David Miller</b>, portfolio manager of the <b>Strategy Shares Gold Enhanced Yield ETF (GOLY)</b>. When advisors describe it as “gold exposure that finally pays income,” I usually take that as a good reason to connect.<br><br>
+I’d love to set up a brief call next week to walk you through how we built GOLY, how advisors are using it inside client portfolios, and why it’s been getting so much attention lately. I promise to keep it concise, useful, and at least mildly entertaining — two out of three is my floor, three out of three is the stretch goal.<br><br>
+Would you be open to a brief conversation next week to walk through how advisors are using GOLY?<br><br>
+Looking forward to connecting — and hopefully adding something shiny (and yieldy) to your toolkit.
+</div>`
+  }
+];
+
+
+// =======================
+// UNIVERSAL CONFIG
+// =======================
+function getUniversalConfig() {
+  const ss = SpreadsheetApp.openById(UNIVERSAL_CONFIG_SHEET_ID);
+  const sheet = ss.getSheetByName(UNIVERSAL_CONFIG_SHEET_NAME);
+  if (!sheet) {
+    Logger.log("❌ Universal config sheet not found!");
+    return null;
+  }
+
+  const config = {};
+  try {
+    config.startHour     = Number(sheet.getRange("B2").getValue() || 0);
+    config.startMinute   = Number(sheet.getRange("B3").getValue() || 0);
+    config.intervalMin   = Number(sheet.getRange("B4").getValue() || 5);
+    config.yieldPercent  = sheet.getRange("B5").getValue() || "27.93";
+  } catch(e) {
+    Logger.log("❌ Error reading universal config: " + e);
+    return null;
+  }
+
+  Logger.log("✅ Universal config loaded: " + JSON.stringify(config));
+  return config;
+}
+
+// =======================
+// DELETE OLD TRIGGERS
+// =======================
+function deleteOldTriggers() {
+  const triggers = ScriptApp.getProjectTriggers();
+  const todayStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "yyyy-MM-dd");
+
+  triggers.forEach(trigger => {
+    if(trigger.getHandlerFunction() !== "sendNext") return;
+
+    const props = PropertiesService.getScriptProperties().getProperties();
+    let keep = false;
+
+    Object.keys(props).forEach(k => {
+      if(!k.startsWith("email_")) return;
+      try {
+        const d = JSON.parse(props[k]);
+        const triggerDateStr = Utilities.formatDate(new Date(d.triggerCreatedAt), Session.getScriptTimeZone(), "yyyy-MM-dd");
+        if(triggerDateStr === todayStr) keep = true;
+      } catch(e){
+        Logger.log("⚠ Skipping corrupted property: "+k);
+        PropertiesService.getScriptProperties().deleteProperty(k);
+      }
+    });
+
+    if(!keep){
+      ScriptApp.deleteTrigger(trigger);
+      Logger.log("🗑 Deleted old trigger");
+    } else {
+      Logger.log("✔️ Keeping today's trigger");
+    }
+  });
+}
+
+// =======================
+// CREATE EMAIL SCHEDULE
+// =======================
+function createEmailSchedule() {
+  deleteOldTriggers();
+  const config = getUniversalConfig();
+  if(!config) return;
+
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(DATA_SHEET_NAME);
+  if(!sheet){
+    Logger.log("❌ Data sheet not found: "+DATA_SHEET_NAME);
+    return;
+  }
+
+  const data = sheet.getDataRange().getValues();
+  const headers = data[0].map(h => h.toString().trim().toLowerCase());
+  const rows = data.slice(1);
+
+  const col = {
+    first: headers.findIndex(h=>/first.?name|firstname|name|first/i.test(h)),
+    email: headers.findIndex(h=>/email|e-mail|mail|address/i.test(h))
+  };
+  if(col.first === -1 || col.email === -1) throw "Missing required columns!";
+
+  let sendTime = new Date();
+  sendTime.setHours(config.startHour, config.startMinute,0,0);
+  if(new Date() > sendTime) sendTime.setDate(sendTime.getDate() + 1);
+
+  const props = PropertiesService.getScriptProperties();
+
+  rows.forEach((row,i) => {
+    const email = (row[col.email]||"").toString().trim();
+    const first = (row[col.first]||"").toString().trim();
+    if(!email || !first || !/\S+@\S+\.\S+/.test(email)) return;
+
+    const senderEmail = Session.getActiveUser().getEmail();
+    const senderName = senderEmail.toLowerCase().includes("amy") ? "Amy Smith" :
+                       senderEmail.toLowerCase().includes("scott") ? "Scott Harmon" : "Ryan Matthews";
+
+    // Rotate templates
+    const template = TEMPLATES[i % TEMPLATES.length];
+    let body = template.body.replace(/{{FirstName}}/g, first)
+                            .replace(/{{SenderName}}/g, senderName)
+                            .replace(/{{YieldPercent}}/g, config.yieldPercent);
+
+    // Append signature once
+    body += SIGNATURE_TEMPLATE.replace(/{{SenderName}}/g, senderName)
+                              .replace(/{{SenderEmail}}/g, senderEmail);
+
+    const draft = GmailApp.createDraft(email, template.subject, body, {
+      htmlBody: body,
+      name: senderName,
+      bcc: BCC_EMAIL
+    });
+
+    props.setProperty(`email_${i}`, JSON.stringify({
+      sendTime: sendTime.toISOString(),
+      draftId: draft.getId(),
+      recipient: email,
+      triggerCreatedAt: new Date().toISOString()
+    }));
+
+    Logger.log(`Draft #${i+1} → ${email} scheduled at ${sendTime}`);
+    sendTime = new Date(sendTime.getTime() + config.intervalMin*60000);
+  });
+
+  ScriptApp.newTrigger("sendNext")
+    .timeBased()
+    .everyMinutes(1)
+    .create();
+  Logger.log("✅ sendNext trigger created");
+}
+
+// =======================
+// SEND EMAILS BY TRIGGER
+// =======================
+function sendNext() {
+  const props = PropertiesService.getScriptProperties();
+  const now = new Date();
+  let sent = false;
+
+  Object.keys(props.getProperties()).forEach(k => {
+    if(!k.startsWith("email_")) return;
+
+    let d;
+    try{
+      d = JSON.parse(props.getProperty(k));
+    } catch(e){
+      Logger.log("⚠ Could not parse property "+k+": "+e);
+      props.deleteProperty(k);
+      return;
+    }
+
+    if(now >= new Date(d.sendTime)){
+      try{
+        GmailApp.getDraft(d.draftId).send();
+        Logger.log("SENT → "+d.recipient);
+        sent = true;
+      } catch(e){
+        Logger.log("❌ ERROR sending email to "+d.recipient+": "+e);
+      }
+      props.deleteProperty(k);
+    }
+  });
+
+  if(!sent && Object.keys(props.getProperties()).length === 0){
+    ScriptApp.getProjectTriggers().forEach(t => {
+      if(t.getHandlerFunction() === "sendNext"){
+        ScriptApp.deleteTrigger(t);
+        Logger.log("🗑 Deleted sendNext trigger as all emails sent");
+      }
+    });
+  }
+}

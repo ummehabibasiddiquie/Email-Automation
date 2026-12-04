@@ -1,0 +1,282 @@
+/******************************************************
+ * INTERNAL WARMUP (Universal, Fully Automated)
+ *
+ * CONFIG MASTER -> INTERNAL_WARMUP_CONFIG (timings etc.)
+ * DATA MASTER   -> WARMUP_TEMPLATES + WARMUP_MASTER_CONTACTS
+ *
+ * Preserves original behavior:
+ * - creates Gmail drafts
+ * - stores schedule in ScriptProperties
+ * - time-based trigger runs every minute
+ * - sends drafts when sendTime is reached
+ *
+ * ✅ Added:
+ * - Recovery: before creating new warmup schedule, send any overdue warmup
+ *   drafts still queued in ScriptProperties (last 7 days), then cleanup.
+ ******************************************************/
+
+const WARMUP_PROP_PREFIX = "warmup_email_";
+const WARMUP_WORKER_TRIGGER_CREATED_AT = "WARMUP_WORKER_TRIGGER_CREATED_AT";
+
+// =======================
+// WEEKDAY SEQUENCE (kept from your script)
+// =======================
+function getWeekdayForIndex(index) {
+  const sequence = ["Monday", "Tuesday", "Wednesday", "Monday", "Tuesday"];
+  return sequence[index % sequence.length];
+}
+
+// =======================
+// RANDOM CALL-SLOT (Mon-Fri) (kept from your script)
+// =======================
+const TIME_SLOTS = ["9:00", "9:30", "10:00", "10:30", "11:00"];
+function getRandomCallSlot(rowIndex) {
+  const rng = Math.random;
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+
+  const candidates = [];
+  for (let i = 1; candidates.length < 7 && i <= 14; i++) {
+    const d = new Date(today);
+    d.setDate(today.getDate() + i);
+    const wd = d.getDay();
+    if (wd >= 1 && wd <= 5) candidates.push(d); // Mon-Fri
+  }
+
+  const chosen = candidates[Math.floor(rng() * candidates.length)];
+  const dayName = ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"][chosen.getDay()];
+  const time = TIME_SLOTS[Math.floor(rng() * TIME_SLOTS.length)];
+  return { day: dayName, time };
+}
+
+// =======================
+// GET WARMUP CONFIG (CONFIG MASTER)
+// Uses SHEETS.INTERNAL_WARMUP_CONFIG
+// =======================
+function getWarmupConfig() {
+  const ss = SpreadsheetApp.openById(MASTER_SPREADSHEET_ID_CONFIG);
+  const sheet = ss.getSheetByName(SHEETS.INTERNAL_WARMUP_CONFIG);
+
+  if (!sheet) {
+    Logger.log("❌ Warmup config sheet not found: " + SHEETS.INTERNAL_WARMUP_CONFIG);
+    return null;
+  }
+
+  const config = {};
+  try {
+    config.startHour    = Number(sheet.getRange("B2").getValue() || 0);
+    config.startMinute  = Number(sheet.getRange("B3").getValue() || 0);
+    config.intervalMin  = Number(sheet.getRange("B4").getValue() || 5);
+    config.yieldPercent = sheet.getRange("B5").getValue() || "27.93"; // optional token
+  } catch (e) {
+    Logger.log("❌ Error reading warmup config: " + e);
+    return null;
+  }
+
+  Logger.log("✅ Warmup config loaded: " + JSON.stringify(config));
+  return config;
+}
+
+// =======================
+// LOAD WARMUP TEMPLATES (DATA MASTER)
+// Tab: SHEETS.WARMUP_TEMPLATES
+// Headers required: Subject | Body | Signature(optional)
+// If Subject is blank on a row -> defaults to "Checking in"
+// =======================
+function loadWarmupTemplatesFromSheet() {
+  return loadTemplates_("DATA", SHEETS.WARMUP_TEMPLATES);
+}
+
+// =======================
+// LOAD WARMUP CONTACTS (DATA MASTER)
+// Tab: SHEETS.WARMUP_MASTER_CONTACTS
+// =======================
+function loadWarmupRecipientsForMe() {
+  return loadContactsForMe_(SHEETS.WARMUP_MASTER_CONTACTS).map(r => ({
+    email: r.email,
+    first: (r.first || "there"),
+    company: r.company || "",
+    row: r.row
+  }));
+}
+
+// =======================
+// DELETE OLD WARMUP TRIGGERS (keep today's)
+// =======================
+function deleteOldWarmupTriggers() {
+  deleteTriggersForHandler_("sendNextWarmup", WARMUP_PROP_PREFIX);
+}
+
+// =======================
+// CREATE WARMUP EMAIL SCHEDULE (Fully universal)
+// =======================
+function createWarmupEmailSchedule() {
+  Logger.log("=== Starting createWarmupEmailSchedule (universal) ===");
+
+  // ✅ NEW: Recovery step (same idea as client)
+  // Sends overdue warmup queue items still present in ScriptProperties (last 7 days)
+  // and clears them so warmup doesn’t get stuck / ScriptProperties don’t fill up.
+  recoverAndSendOverdueDrafts_({
+    propPrefix: WARMUP_PROP_PREFIX,
+    workerHandlerFn: "sendNextWarmup",
+    workerCreatedAtKey: WARMUP_WORKER_TRIGGER_CREATED_AT,
+    maxAgeDays: 7,
+    sendLimit: 80,
+    updateStatusFn: updateContactSendStatus_
+  });
+
+  deleteOldWarmupTriggers();
+
+  const config = getWarmupConfig();
+  if (!config) return;
+
+  const { templates, signature } = loadWarmupTemplatesFromSheet();
+  if (!templates || templates.length === 0) {
+    Logger.log("❌ No warmup templates found.");
+    return;
+  }
+
+  const recipients = loadWarmupRecipientsForMe();
+  if (!recipients.length) {
+    Logger.log("❌ No warmup recipients found for this sender.");
+    return;
+  }
+
+  const { senderEmail, senderName } = getSenderIdentity_();
+
+  let sendTime = new Date();
+  sendTime.setHours(config.startHour, config.startMinute, 0, 0);
+  if (new Date() > sendTime) sendTime.setDate(sendTime.getDate() + 1);
+
+  const props = PropertiesService.getScriptProperties();
+
+  recipients.forEach((r, i) => {
+    const template = templates[i % templates.length];
+
+    // Keep your company formatting logic
+    const company = (r.company || "your firm").trim();
+    const compCap = company ? (company.charAt(0).toUpperCase() + company.slice(1)) : "your firm";
+    const compPoss = company.endsWith("s") ? company + "'" : company + "'s";
+
+    const { day: callDay, time: callTime } = getRandomCallSlot(i);
+
+    let body = template.body
+      .replace(/{{FirstName}}/g, r.first)
+      .replace(/{{Company}}/g, compCap)
+      .replace(/{{CompanyPossessive}}/g, compPoss)
+      .replace(/{{SenderName}}/g, senderName)
+      .replace(/{{SenderEmail}}/g, senderEmail)
+      .replace(/{{YieldPercent}}/g, config.yieldPercent)
+      .replace(/{{CallDay}}/g, callDay)
+      .replace(/{{CallTime}}/g, callTime)
+      .replace(/{{ReceiverEmail}}/g, r.email);
+
+    // Append signature once (global signature preferred, else per-template)
+    const sigToUse = (signature || template.signature || "").trim();
+    if (sigToUse) {
+      body += sigToUse
+        .replace(/{{SenderName}}/g, senderName)
+        .replace(/{{SenderEmail}}/g, senderEmail);
+    }
+
+    const subject = template.subject || "Checking in";
+
+    const draft = GmailApp.createDraft(r.email, subject, "", {
+      htmlBody: body,
+      name: senderName,
+      bcc: EMAIL_CONFIG.BCC
+    });
+
+    props.setProperty(`${WARMUP_PROP_PREFIX}${i}`, JSON.stringify({
+      sendTime: sendTime.toISOString(),
+      draftId: draft.getId(),
+      recipient: r.email,
+      sheetName: SHEETS.WARMUP_MASTER_CONTACTS,
+      sheetRow: r.row,
+      triggerCreatedAt: new Date().toISOString()
+    }));
+
+    Logger.log(`Warmup Draft #${i + 1} → ${r.email} scheduled at ${sendTime}`);
+    sendTime = new Date(sendTime.getTime() + config.intervalMin * 60000);
+  });
+
+  ScriptApp.newTrigger("sendNextWarmup")
+    .timeBased()
+    .everyMinutes(1)
+    .create();
+
+  props.setProperty(WARMUP_WORKER_TRIGGER_CREATED_AT, new Date().toISOString());
+  Logger.log("✅ sendNextWarmup trigger created");
+}
+
+// =======================
+// SEND WARMUP EMAILS BY TRIGGER
+// =======================
+function sendNextWarmup() {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) {
+    Logger.log("⏳ sendNextWarmup already running, skipping");
+    return;
+  }
+
+  try {
+    const props = PropertiesService.getScriptProperties();
+    const now = new Date();
+
+    const allProps = props.getProperties();
+    const keys = Object.keys(allProps).filter(k => k.startsWith(WARMUP_PROP_PREFIX));
+
+    Logger.log(`sendNextWarmup tick | keys=${keys.length} | now=${now.toISOString()}`);
+
+    keys.forEach(k => {
+      let d;
+      try {
+        d = JSON.parse(allProps[k]); // use snapshot value
+      } catch (e) {
+        Logger.log("⚠ Bad JSON in " + k + " → deleting. Err=" + e);
+        props.deleteProperty(k);
+        return;
+      }
+
+      if (!d || !d.sendTime || !d.draftId) {
+        Logger.log("⚠ Missing fields in " + k + " → deleting.");
+        props.deleteProperty(k);
+        return;
+      }
+
+      const due = new Date(d.sendTime);
+      if (now < due) {
+        Logger.log(`Not due yet | ${k} | due=${d.sendTime} | recipient=${d.recipient}`);
+        return;
+      }
+
+      try {
+        GmailApp.getDraft(d.draftId).send();
+        Logger.log("✅ SENT → " + d.recipient);
+
+        updateContactSendStatus_(d.sheetName, d.sheetRow, "SENT", "Sent successfully");
+      } catch (e) {
+        Logger.log("❌ ERROR sending → " + d.recipient + " | " + e);
+        updateContactSendStatus_(d.sheetName, d.sheetRow, "ERROR", String(e));
+      } finally {
+        // ✅ IMPORTANT: always delete queue key (prevents “stuck in draft forever”)
+        props.deleteProperty(k);
+      }
+    });
+
+    const remaining = Object.keys(props.getProperties()).filter(k => k.startsWith(WARMUP_PROP_PREFIX)).length;
+    Logger.log("Warmup remaining after tick: " + remaining);
+
+    if (remaining === 0) {
+      ScriptApp.getProjectTriggers().forEach(t => {
+        if (t.getHandlerFunction() === "sendNextWarmup") {
+          ScriptApp.deleteTrigger(t);
+          Logger.log("🗑 Deleted sendNextWarmup trigger (queue empty)");
+        }
+      });
+      props.deleteProperty(WARMUP_WORKER_TRIGGER_CREATED_AT);
+    }
+  } finally {
+    lock.releaseLock();
+  }
+}

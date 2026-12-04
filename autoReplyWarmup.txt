@@ -1,0 +1,249 @@
+/**************************************************
+ * AUTO REPLY (Independent Columns)
+ *
+ * Sheet headers (exact):
+ * Emails | Subjects | ReplyTemplate | ProcessDate
+ *
+ * Behavior:
+ * - allowedEmails = all non-empty values in Emails column
+ * - allowedSubjects = all non-empty values in Subjects column (normalized)
+ * - replyTemplates = all non-empty values in ReplyTemplate column
+ * - processDate = first valid date found in ProcessDate column; if none -> TODAY
+ *
+ * - Replies to unread emails (inbox + spam) ONLY if:
+ *   FromEmail ∈ allowedEmails AND Subject ∈ allowedSubjects AND messageDate == processDate
+ * - Reply is random from replyTemplates
+ * - Skips thread if already replied by me
+ **************************************************/
+
+function processUnreadMails() {
+  // Optional: if you want holiday/weekend skip (same pattern as your other scripts)
+  // Remove this if you want auto-reply to run 24x7.
+  if (typeof shouldSkipBusinessDay_ === "function" && shouldSkipBusinessDay_(new Date())) {
+    Logger.log("⏭ Skipping AUTO_REPLY (weekend/holiday) — not updating counts");
+    return;
+  }
+
+  const ss = SpreadsheetApp.openById(MASTER_SPREADSHEET_ID_DATA);
+  const sheet = ss.getSheetByName(SHEETS.AUTOREPY_CREDENTIALS);
+  if (!sheet) throw new Error("Sheet not found: " + SHEETS.AUTOREPY_CREDENTIALS);
+
+  const values = sheet.getDataRange().getDisplayValues();
+  if (values.length < 2) {
+    Logger.log("No data rows in AutoReply sheet.");
+    return;
+  }
+
+  const headers = values[0].map(h => String(h).trim().toLowerCase());
+  const idxEmails = headers.indexOf("emails");
+  const idxSubjects = headers.indexOf("subjects");
+  const idxTemplates = headers.indexOf("replytemplate");
+  const idxDate = headers.indexOf("processdate");
+
+  if (idxEmails === -1 || idxSubjects === -1 || idxTemplates === -1 || idxDate === -1) {
+    throw new Error("Headers missing. Required: Emails, Subjects, ReplyTemplate, ProcessDate");
+  }
+
+  // ---- Process Date (first valid date found; else TODAY) ----
+  const processDate = parseProcessDateFromColumn_(values.slice(1).map(r => r[idxDate]));
+  const tz = Session.getScriptTimeZone();
+
+  const after = Utilities.formatDate(processDate, tz, "yyyy/MM/dd");
+  const nextDay = new Date(processDate);
+  nextDay.setDate(nextDay.getDate() + 1);
+  const before = Utilities.formatDate(nextDay, tz, "yyyy/MM/dd");
+
+  Logger.log(`AUTO_REPLY processing date: ${after}`);
+
+  // ---- Independent lists ----
+  const allowedEmails = new Set(
+    values.slice(1)
+      .map(r => String(r[idxEmails] || "").toLowerCase().trim())
+      .filter(Boolean)
+  );
+
+  const allowedSubjects = new Set(
+    values.slice(1)
+      .map(r => normalizeSubject_(String(r[idxSubjects] || "")))
+      .filter(Boolean)
+  );
+
+  const replyTemplates = values.slice(1)
+    .map(r => String(r[idxTemplates] || "").trim())
+    .filter(Boolean);
+
+  Logger.log(`Allowed Emails: ${allowedEmails.size}`);
+  Logger.log(`Allowed Subjects: ${allowedSubjects.size}`);
+  Logger.log(`Reply Templates: ${replyTemplates.length}`);
+
+  if (allowedEmails.size === 0 || allowedSubjects.size === 0 || replyTemplates.length === 0) {
+    Logger.log("❌ Missing required lists: Emails/Subjects/ReplyTemplate must each have at least 1 value. — not updating counts");
+    return;
+  }
+
+  // ---- Search unread threads ----
+
+  const processedThreadIds = new Set();
+  // ✅ single search across inbox + spam
+  const threads = GmailApp.search(`is:unread (in:inbox OR in:spam) after:${after} before:${before}`);
+
+  const result = handleThreadsAutoReply_(
+    threads,
+    false,
+    allowedEmails,
+    allowedSubjects,
+    replyTemplates,
+    processDate,
+    processedThreadIds
+  );
+
+  Logger.log(`✅ AUTO_REPLY completed. TotalReplied=${result.replied} | SpamReplied=${result.spamReplied}`);
+  return { totalReplied: result.replied, spamReplied: result.spamReplied };
+
+}
+
+
+// =====================
+// THREAD HANDLER
+// =====================
+function handleThreadsAutoReply_(threads, isSpamSearch, allowedEmails, allowedSubjects, replyTemplates, processDate, processedThreadIds) {
+  if (!threads || threads.length === 0) return { replied: 0, spamReplied: 0 };
+
+  let replied = 0;
+  let spamReplied = 0;
+
+  const me = String(
+  Session.getActiveUser().getEmail() || Session.getEffectiveUser().getEmail() || ""
+).toLowerCase().trim();
+
+  for (const thread of threads) {
+    // ✅ De-dupe across inbox + spam searches
+    const tid = thread.getId();
+    if (processedThreadIds.has(tid)) continue;
+    processedThreadIds.add(tid);
+
+    try {
+      const messages = thread.getMessages();
+      if (!messages || messages.length === 0) continue;
+
+      const msg = messages[messages.length - 1];
+
+      const fromEmail = extractEmail_(msg.getFrom());
+      const subjectRaw = msg.getSubject();
+      const subjectNorm = normalizeSubject_(subjectRaw);
+      const msgDate = msg.getDate();
+
+      const emailOK = allowedEmails.has(fromEmail);
+      const subjectOK = allowedSubjects.has(subjectNorm);
+      const dateOK = isSameDate_(msgDate, processDate);
+
+      // 🚫 Unrelated subject → silent skip
+      if (!subjectOK) continue;
+
+      // Already replied
+      if (threadHasReplyFromMe_(thread, me)) continue;
+
+      // Unsafe message
+      if (isUnsafeMessage_(msg)) continue;
+
+      // Relevant but mismatch (email/date)
+      if (!(emailOK && dateOK)) continue;
+
+      // ✅ Determine if this thread is actually in spam right now
+      const isActuallySpam = thread.isInSpam();
+
+      // Spam → Inbox (only if currently spam)
+      if (isActuallySpam) {
+        thread.moveToInbox();
+        Utilities.sleep(800);
+      }
+
+      // Reply (count ONLY if reply succeeds)
+      const reply = replyTemplates[Math.floor(Math.random() * replyTemplates.length)];
+      msg.reply(reply);
+
+      Utilities.sleep(400);
+      thread.markRead();
+
+      replied++;
+      if (isActuallySpam) spamReplied++;
+
+    } catch (e) {
+      // ✅ Do NOT kill the whole run
+      Logger.log(`❌ Thread failed: ${e} | Subject="${(thread.getFirstMessageSubject && thread.getFirstMessageSubject()) || ''}"`);
+      continue;
+    }
+  }
+
+  return { replied, spamReplied };
+}
+
+
+
+// =====================
+// HELPERS
+// =====================
+function extractEmail_(fromField) {
+  const m = String(fromField || "").match(/<(.+?)>/);
+  return (m ? m[1] : String(fromField || "")).toLowerCase().trim();
+}
+
+function normalizeSubject_(subj) {
+  return String(subj || "")
+    .toLowerCase()
+    .replace(/^(re|fw|fwd)\s*:\s*/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function isSameDate_(date1, date2) {
+  return date1.getFullYear() === date2.getFullYear()
+      && date1.getMonth() === date2.getMonth()
+      && date1.getDate() === date2.getDate();
+}
+
+function isUnsafeMessage_(msg) {
+  try {
+    const raw = msg.getRawContent().toLowerCase();
+    return raw.includes("phishing") || raw.includes("malware");
+  } catch (e) {
+    return true; // be conservative
+  }
+}
+
+function threadHasReplyFromMe_(thread, meLower) {
+  return thread.getMessages().some(m => extractEmail_(m.getFrom()) === meLower);
+}
+
+/**
+ * ProcessDate column parsing:
+ * - supports dd/mm/yyyy (your format)
+ * - supports yyyy-mm-dd
+ * - if none found => TODAY
+ */
+function parseProcessDateFromColumn_(cells) {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+
+  for (let i = 0; i < cells.length; i++) {
+    const s = String(cells[i] || "").trim();
+    if (!s) continue;
+
+    if (/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(s)) {
+      const [dd, mm, yyyy] = s.split("/");
+      return new Date(Number(yyyy), Number(mm) - 1, Number(dd));
+    }
+
+    if (/^\d{4}-\d{1,2}-\d{1,2}$/.test(s)) {
+      const [yyyy, mm, dd] = s.split("-");
+      return new Date(Number(yyyy), Number(mm) - 1, Number(dd));
+    }
+
+    const d = new Date(s);
+    if (!isNaN(d.getTime())) {
+      return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    }
+  }
+
+  throw new Error("No ProcessDate found in sheet");
+}

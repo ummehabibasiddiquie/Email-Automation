@@ -1,0 +1,258 @@
+/**************************************************
+ * CONFIG
+ **************************************************/
+const CONFIG = {
+  CENTRAL_SPREADSHEET_ID: "1DOXtre4PCuohx4ig16kKUgOhMPg3rTNqFEu4usB6m4g",
+
+  // Sheet with columns: emails | start date | end date
+  CONTROL_SHEET: "SkipList",
+
+  EXPORT_SHEET: "Export",
+
+  MAX_THREADS: 200,
+  MAX_MESSAGES_PER_THREAD: 50,
+
+  MARK_EXPORTED_AS_READ: false,
+
+  EXPORT_HTML_BODY: false // set true if you want HTML body also
+};
+
+/**************************************************
+ * MAIN
+ **************************************************/
+function exportUnreadInboxToCentralSheet() {
+  const ss = SpreadsheetApp.openById(CONFIG.CENTRAL_SPREADSHEET_ID);
+
+  const { skipSet, startDate, endDate } = readSkipAndDates_(ss, CONFIG.CONTROL_SHEET);
+
+  const exportSh = getOrCreateSheet_(ss, CONFIG.EXPORT_SHEET);
+  ensureExportHeader_(exportSh);
+
+  const account = Session.getActiveUser().getEmail() || "unknown";
+
+  const query = `in:inbox is:unread after:${formatForGmailQuery_(startDate)} before:${formatForGmailQuery_(endDate)}`;
+  const threads = GmailApp.search(query, 0, CONFIG.MAX_THREADS);
+
+  const rows = [];
+  let exported = 0;
+  let skipped = 0;
+
+  for (const thread of threads) {
+    const messages = thread.getMessages().slice(0, CONFIG.MAX_MESSAGES_PER_THREAD);
+
+    for (const msg of messages) {
+      if (!msg.isUnread()) continue;
+
+      const fromEmail = extractEmail_(msg.getFrom());
+      if (fromEmail && skipSet.has(fromEmail)) {
+        skipped++;
+        continue;
+      }
+
+      const msgDate = msg.getDate();
+      if (msgDate < startDate || msgDate >= endDate) continue;
+
+      const plainBody = msg.getPlainBody() || "";
+      const htmlBody  = CONFIG.EXPORT_HTML_BODY ? (msg.getBody() || "") : "";
+
+      const parts = splitBodyAndSignature_(plainBody);
+
+      rows.push([
+        msg.getDate(),                   // Date
+        fromEmail || msg.getFrom(),      // From
+        msg.getTo(),                     // To
+        msg.getCc(),                     // Cc
+        msg.getSubject(),                // Subject
+        parts.body,                      // BodyPlain (without signature)
+        parts.signature,                 // Signature ✅
+        thread.getPermalink(),           // Permalink
+      ]);
+
+
+      exported++;
+      if (CONFIG.MARK_EXPORTED_AS_READ) msg.markRead();
+    }
+  }
+
+  if (rows.length) {
+    exportSh
+      .getRange(exportSh.getLastRow() + 1, 1, rows.length, rows[0].length)
+      .setValues(rows);
+  }
+
+  Logger.log(`✅ Exported: ${exported} | Skipped: ${skipped} | Account: ${account}`);
+}
+
+/**************************************************
+ * READ CONTROL SHEET
+ * Columns: A = emails, B = start date, C = end date
+ **************************************************/
+function readSkipAndDates_(ss, sheetName) {
+  const sh = ss.getSheetByName(sheetName);
+  if (!sh) throw new Error(`Control sheet not found: ${sheetName}`);
+
+  const start = sh.getRange("B2").getValue();
+  const end = sh.getRange("C2").getValue();
+
+  const startDate = asDate_(start, "start date (B2)");
+  const endDate = asDate_(end, "end date (C2)");
+
+  if (!(endDate > startDate)) {
+    throw new Error("End date must be after start date.");
+  }
+
+  const startMid = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate(), 0, 0, 0);
+  const endMid = new Date(endDate.getFullYear(), endDate.getMonth(), endDate.getDate(), 0, 0, 0);
+
+  const lastRow = sh.getLastRow();
+  const emails = lastRow >= 2
+    ? sh.getRange(2, 1, lastRow - 1, 1).getValues().flat()
+    : [];
+
+  const skipSet = new Set();
+  for (const v of emails) {
+    const email = String(v || "").trim().toLowerCase();
+    if (!email) continue;
+    if (email === "emails" || email === "email") continue;
+    skipSet.add(email);
+  }
+
+  return { skipSet, startDate: startMid, endDate: endMid };
+}
+
+/**************************************************
+ * SHEET HELPERS
+ **************************************************/
+function getOrCreateSheet_(ss, name) {
+  return ss.getSheetByName(name) || ss.insertSheet(name);
+}
+
+function ensureExportHeader_(sh) {
+  if (sh.getLastRow() > 0) return;
+  sh.appendRow([
+    "Date",
+    "From",
+    "To",
+    "Cc",
+    "Subject",
+    "BodyPlain",
+    "Signature",
+    "Permalink"
+  ]);
+}
+
+/**************************************************
+ * GMAIL HELPERS
+ **************************************************/
+function safePlainBody_(msg) {
+  try {
+    return msg.getPlainBody() || "";
+  } catch (e) {
+    return "";
+  }
+}
+
+function safeHtmlBody_(msg) {
+  try {
+    return msg.getBody() || "";
+  } catch (e) {
+    return "";
+  }
+}
+
+function extractEmail_(raw) {
+  const s = String(raw || "");
+  const m = s.match(/<([^>]+)>/);
+  if (m && m[1]) return m[1].trim().toLowerCase();
+  const m2 = s.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
+  return m2 ? m2[0].trim().toLowerCase() : "";
+}
+
+function formatForGmailQuery_(d) {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}/${m}/${day}`;
+}
+
+
+function splitBodyAndSignature_(plainBody) {
+  if (!plainBody) return { body: "", signature: "" };
+
+  // Normalize
+  let text = String(plainBody)
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n")
+    .trim();
+
+  // 1) Strong delimiter: signature separator
+  const dashSep = text.lastIndexOf("\n--\n");
+  if (dashSep !== -1) {
+    return {
+      body: text.slice(0, dashSep).trim(),
+      signature: text.slice(dashSep + 1).trim()
+    };
+  }
+
+  // 2) Closings: use regex, find LAST match (signature usually at end)
+  // Handles: Best regards, / Regards, / Thanks, / Sincerely, etc.
+  // Allows optional leading/trailing asterisks and spaces.
+  const closingRegex =
+    /(?:^|\n)\s*\*?\s*(best regards|regards|kind regards|warm regards|thanks|thanks & regards|thank you|sincerely)\s*,?\s*\*?\s*(?:\n|$)/gi;
+
+  let match;
+  let lastIndex = -1;
+
+  while ((match = closingRegex.exec(text)) !== null) {
+    lastIndex = match.index; // keep the last occurrence
+  }
+
+  if (lastIndex !== -1) {
+    return {
+      body: text.slice(0, lastIndex).trim(),
+      signature: text.slice(lastIndex).trim()
+    };
+  }
+
+  // 3) Fallback: no clear signature found
+  return { body: text, signature: "" };
+}
+
+
+
+function asDate_(value, label) {
+  // If Google Sheets cell is a real Date type, use it
+  if (value instanceof Date && !isNaN(value.getTime())) return value;
+
+  const s = String(value || "").trim();
+  if (!s) throw new Error(`Invalid ${label}. Cell is empty.`);
+
+  // 1) YYYY-MM-DD or YYYY/MM/DD
+  let m = s.match(/^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})$/);
+  if (m) {
+    const y = Number(m[1]);
+    const mo = Number(m[2]);
+    const d = Number(m[3]);
+    const dt = new Date(y, mo - 1, d, 0, 0, 0);
+    if (!isNaN(dt.getTime())) return dt;
+  }
+
+  // 2) DD/MM/YYYY or DD-MM-YYYY
+  m = s.match(/^(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})$/);
+  if (m) {
+    const d = Number(m[1]);
+    const mo = Number(m[2]);
+    const y = Number(m[3]);
+
+    // basic validity check to avoid weird dates like 32/99/2025
+    if (mo < 1 || mo > 12 || d < 1 || d > 31) {
+      throw new Error(`Invalid ${label}. Use DD/MM/YYYY or YYYY-MM-DD.`);
+    }
+
+    const dt = new Date(y, mo - 1, d, 0, 0, 0);
+    if (!isNaN(dt.getTime())) return dt;
+  }
+
+  throw new Error(`Invalid ${label}. Use DD/MM/YYYY or YYYY-MM-DD (or enter as a real date cell).`);
+}
+

@@ -1,0 +1,207 @@
+/******************************************************
+ * CLIENT MAIL SENDING (Two-Master-Sheet Version)
+ *
+ * MASTER_SPREADSHEET_ID_CONFIG  -> controls timings/config + templates
+ * MASTER_SPREADSHEET_ID_DATA    -> controls advisor contacts / recipient data
+ *
+ * Your original logic is preserved:
+ * - create drafts
+ * - store schedule info in ScriptProperties
+ * - trigger sendNextClient every minute
+ ******************************************************/
+
+const CLIENT_PROP_PREFIX = "client_email_";
+const CLIENT_WORKER_TRIGGER_CREATED_AT = "CLIENT_WORKER_TRIGGER_CREATED_AT";
+
+/**
+ * ✅ Set these two IDs in your config file (recommended),
+ * OR define them here if you prefer.
+ *
+ * Example:
+ * const MASTER_SPREADSHEET_ID_CONFIG = "xxxx";
+ * const MASTER_SPREADSHEET_ID_DATA   = "yyyy";
+ */
+
+// =======================
+// UNIVERSAL CONFIG (CONFIG MASTER)
+// =======================
+function getUniversalConfig() {
+  const ss = SpreadsheetApp.openById(MASTER_SPREADSHEET_ID_CONFIG);
+  Logger.log("ss : "+ss);
+  const sheet = ss.getSheetByName(SHEETS.CLIENT_CONFIG);
+  if (!sheet) {
+    Logger.log("❌ Universal config sheet not found!");
+    return null;
+  }
+
+  const config = {};
+  try {
+    config.startHour    = Number(sheet.getRange("B2").getValue() || 0);
+    config.startMinute  = Number(sheet.getRange("B3").getValue() || 0);
+    config.intervalMin  = Number(sheet.getRange("B4").getValue() || 5);
+    config.yieldPercent = sheet.getRange("B5").getValue() || "27.93";
+    config.dayName = getDayName_();
+  } catch (e) {
+    Logger.log("❌ Error reading universal config: " + e);
+    return null;
+  }
+
+  Logger.log("✅ Universal config loaded: " + JSON.stringify(config));
+  return config;
+}
+
+// =======================
+// DELETE OLD TRIGGERS
+// =======================
+function deleteOldTriggers() {
+  deleteTriggersForHandler_("sendNextClient", CLIENT_PROP_PREFIX);
+}
+
+// =======================
+// EMAIL TEMPLATES (CONFIG MASTER)
+// Sheet headers required: Subject | Body | Signature(optional)
+// =======================
+function loadEmailTemplatesFromSheet() {
+  return loadTemplates_("DATA", SHEETS.CLIENT_SENDING_TEMPLATES);
+}
+
+
+// =======================
+// UNIVERSAL CONTACTS (DATA MASTER)
+// Headers: Sender Email | Receiver Email | First Name | Company
+// =======================
+function loadRecipientsFromUniversalSheetForMe() {
+  return loadContactsForMe_(SHEETS.CLIENT_MASTER_CONTACTS);
+}
+
+
+// =======================
+// CREATE EMAIL SCHEDULE (Preserved flow)
+// =======================
+function createClientEmailSchedule() {
+  deleteOldTriggers();
+
+  const config = getUniversalConfig();
+  if (!config) return;
+
+  const { templates, signature } = loadEmailTemplatesFromSheet();
+  if (!templates || templates.length === 0) {
+    Logger.log("❌ No templates found in templates sheet.");
+    return;
+  }
+
+  const recipients = loadRecipientsFromUniversalSheetForMe();
+  if (!recipients.length) {
+    Logger.log("❌ No recipients found for your Sender Email in the DATA master.");
+    return;
+  }
+
+  const { senderEmail, senderName } = getSenderIdentity_();
+
+  let sendTime = new Date();
+  sendTime.setHours(config.startHour, config.startMinute, 0, 0);
+  if (new Date() > sendTime) sendTime.setDate(sendTime.getDate() + 1);
+
+  const props = PropertiesService.getScriptProperties();
+
+  recipients.forEach((r, i) => {
+    const template = templates[i % templates.length];
+
+    let body = template.body
+      .replace(/{{FirstName}}/g, r.first)
+      .replace(/{{Company}}/g, r.company || "")
+      .replace(/{{SenderName}}/g, senderName)
+      .replace(/{{SenderEmail}}/g, senderEmail)
+      .replace(/{{YieldPercent}}/g, config.yieldPercent)
+      .replace(/{{WeekDay}}/g, config.dayName);
+
+    const sigToUse = (signature || template.signature || "").trim();
+    if (sigToUse) {
+      body += sigToUse
+        .replace(/{{SenderName}}/g, senderName)
+        .replace(/{{SenderEmail}}/g, senderEmail);
+    }
+
+    const draft = GmailApp.createDraft(r.email, template.subject, "", {
+      htmlBody: body,
+      name: senderName,
+      bcc: EMAIL_CONFIG.BCC
+    });
+
+    props.setProperty(`${CLIENT_PROP_PREFIX}${i}`, JSON.stringify({
+      sendTime: sendTime.toISOString(),
+      draftId: draft.getId(),
+      recipient: r.email,
+      sheetName: SHEETS.CLIENT_MASTER_CONTACTS,
+      sheetRow: r.row,
+      triggerCreatedAt: new Date().toISOString()
+    }));
+
+
+    Logger.log(`Draft #${i + 1} → ${r.email} scheduled at ${sendTime}`);
+    sendTime = new Date(sendTime.getTime() + config.intervalMin * 60000);
+  });
+
+  ScriptApp.newTrigger("sendNextClient")
+    .timeBased()
+    .everyMinutes(1)
+    .create();
+
+  props.setProperty(CLIENT_WORKER_TRIGGER_CREATED_AT, new Date().toISOString());
+  Logger.log("✅ sendNextClient trigger created");
+}
+
+// =======================
+// SEND EMAILS BY TRIGGER (Preserved flow)
+// =======================
+function sendNextClient() {
+  const props = PropertiesService.getScriptProperties();
+  const now = new Date();
+
+  Object.keys(props.getProperties()).forEach(k => {
+    if (!k.startsWith(CLIENT_PROP_PREFIX)) return;
+
+    let d;
+    try {
+      d = JSON.parse(props.getProperty(k));
+    } catch (e) {
+      Logger.log("⚠ Could not parse property " + k + ": " + e);
+      props.deleteProperty(k);
+      return;
+    }
+
+    if (now >= new Date(d.sendTime)) {
+      try {
+        GmailApp.getDraft(d.draftId).send();
+        Logger.log("SENT → " + d.recipient);
+
+        sent = true; // ✅ IMPORTANT
+
+        // ✅ Update Contacts sheet status
+        updateContactSendStatus_(d.sheetName, d.sheetRow, "SENT", "Sent successfully");
+
+      } catch (e) {
+        Logger.log("❌ ERROR sending email to " + d.recipient + ": " + e);
+
+        // ✅ Update Contacts sheet status
+        updateContactSendStatus_(d.sheetName, d.sheetRow, "ERROR", String(e));
+      }
+
+      props.deleteProperty(k);
+    }
+
+  });
+
+  const remaining = Object.keys(props.getProperties())
+    .filter(k => k.startsWith(CLIENT_PROP_PREFIX)).length;
+
+  if (remaining === 0) {
+    ScriptApp.getProjectTriggers().forEach(t => {
+      if (t.getHandlerFunction() === "sendNextClient") {
+        ScriptApp.deleteTrigger(t);
+        Logger.log("🗑 Deleted sendNextClient trigger as all client emails sent");
+      }
+    });
+  }
+}
+

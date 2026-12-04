@@ -1,0 +1,262 @@
+function isWeekend_(d) {
+  const day = d.getDay(); // 0=Sun, 6=Sat
+  return day === 0 || day === 6;
+}
+
+function isHoliday_(d) {
+  const ss = SpreadsheetApp.openById(MASTER_SPREADSHEET_ID_CONFIG);
+  const sh = ss.getSheetByName(SHEETS.HOLIDAYS);
+  if (!sh) return false;
+
+  const tz = Session.getScriptTimeZone();
+  const dateStr = Utilities.formatDate(d, tz, "dd/MM/yyyy");
+  Logger.log("Holiday Date : "+dateStr);
+
+  const lastRow = sh.getLastRow();
+  if (lastRow < 1) return false;
+
+  const vals = sh.getRange(1, 1, lastRow, 1).getDisplayValues().flat();
+  return vals.some(x => String(x).trim() === dateStr);
+}
+
+function shouldSkipBusinessDay_(d) {
+  return isWeekend_(d) || isHoliday_(d);
+}
+
+function openConfigSS_() {
+  return SpreadsheetApp.openById(MASTER_SPREADSHEET_ID_CONFIG);
+}
+
+function openDataSS_() {
+  return SpreadsheetApp.openById(MASTER_SPREADSHEET_ID_DATA);
+}
+
+function getSenderIdentity_() {
+  const senderEmail = Session.getActiveUser().getEmail();
+  const lower = senderEmail.toLowerCase();
+
+  const senderName =
+    lower.includes("amy") ? "Amy Smith" :
+    lower.includes("scott") ? "Scott Harmon" :
+    "Ryan Matthews";
+
+  return { senderEmail, senderName };
+}
+
+function loadTemplates_(spreadsheetType, sheetName) {
+  const ss = (spreadsheetType === "CONFIG") ? openConfigSS_() : openDataSS_();
+  const sheet = ss.getSheetByName(sheetName);
+  if (!sheet) {
+    Logger.log("❌ Templates sheet not found: " + sheetName);
+    return { templates: [], signature: "" };
+  }
+
+  const values = sheet.getDataRange().getDisplayValues();
+  if (values.length < 2) return { templates: [], signature: "" };
+
+  const headers = values[0].map(h => String(h).trim().toLowerCase());
+  const subjectCol = headers.indexOf("subject");   // optional in warmup
+  const bodyCol = headers.indexOf("body");         // required
+  const sigCol = headers.indexOf("signature");     // optional
+
+  if (bodyCol === -1) {
+    Logger.log("❌ Templates sheet must have 'Body' column: " + sheetName);
+    return { templates: [], signature: "" };
+  }
+
+  let globalSignature = "";
+  const templates = [];
+
+  for (let i = 1; i < values.length; i++) {
+    const row = values[i];
+    const body = String(row[bodyCol] || "").trim();
+    if (!body) continue;
+
+    const subject = subjectCol !== -1 ? String(row[subjectCol] || "").trim() : "";
+    const sig = sigCol !== -1 ? String(row[sigCol] || "").trim() : "";
+
+    if (!globalSignature && sig) globalSignature = sig;
+
+    templates.push({
+      subject,
+      body,
+      signature: sig
+    });
+  }
+
+  Logger.log(`✅ Loaded ${templates.length} templates from ${sheetName}`);
+  return { templates, signature: globalSignature };
+}
+
+function loadContactsForMe_(sheetName) {
+  const me = Session.getActiveUser().getEmail().toLowerCase().trim();
+
+  const ss = openDataSS_();
+  const sheet = ss.getSheetByName(sheetName);
+  if (!sheet) {
+    Logger.log("❌ Contacts sheet not found: " + sheetName);
+    return [];
+  }
+
+  const values = sheet.getDataRange().getDisplayValues();
+  if (values.length < 2) return [];
+
+  const headers = values[0].map(h => String(h).trim().toLowerCase());
+  const idxSender = headers.indexOf("sender email");
+  const idxRecv = headers.indexOf("receiver email");
+  const idxFirst = headers.indexOf("first name"); // optional
+  const idxCompany = headers.indexOf("company");  // optional
+
+  if (idxSender === -1 || idxRecv === -1) {
+    Logger.log("❌ Contacts sheet missing headers: Sender Email, Receiver Email");
+    return [];
+  }
+
+  const out = [];
+  for (let i = 1; i < values.length; i++) {
+    const r = values[i];
+    const sender = String(r[idxSender] || "").toLowerCase().trim();
+    if (sender !== me) continue;
+
+    const email = String(r[idxRecv] || "").trim();
+    if (!email || !/\S+@\S+\.\S+/.test(email)) continue;
+
+    const first = idxFirst !== -1 ? String(r[idxFirst] || "").trim() : "";
+    const company = idxCompany !== -1 ? String(r[idxCompany] || "").trim() : "";
+
+    // out.push({ email, first, company });
+    out.push({ email, first, company, row: i + 1 });
+
+  }
+
+  Logger.log(`✅ Found ${out.length} contacts in ${sheetName} for sender ${me}`);
+  return out;
+}
+
+function deleteTriggersForHandler_(handlerFn, propPrefix) {
+  const triggers = ScriptApp.getProjectTriggers();
+  const todayStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "yyyy-MM-dd");
+
+  triggers.forEach(trigger => {
+    if (trigger.getHandlerFunction() !== handlerFn) return;
+
+    const props = PropertiesService.getScriptProperties().getProperties();
+    let keep = false;
+
+    Object.keys(props).forEach(k => {
+      if (!k.startsWith(propPrefix)) return;
+      try {
+        const d = JSON.parse(props[k]);
+        const triggerDateStr = Utilities.formatDate(new Date(d.triggerCreatedAt), Session.getScriptTimeZone(), "yyyy-MM-dd");
+        if (triggerDateStr === todayStr) keep = true;
+      } catch (e) {
+        PropertiesService.getScriptProperties().deleteProperty(k);
+      }
+    });
+
+    if (!keep) ScriptApp.deleteTrigger(trigger);
+  });
+}
+
+function updateContactSendStatus_(sheetName, sheetRow, status, message,) {
+  if (!sheetRow || sheetRow < 2) {
+    Logger.log("⚠ updateContactSendStatus_: invalid sheetRow: " + sheetRow);
+    return;
+  }
+
+  const ss = SpreadsheetApp.openById(MASTER_SPREADSHEET_ID_DATA);
+  const sheet = ss.getSheetByName(sheetName);
+  if (!sheet) {
+    Logger.log("❌ updateContactSendStatus_: sheet not found: " + sheetName);
+    return;
+  }
+
+  const lastCol = sheet.getLastColumn();
+  const headers = sheet.getRange(1, 1, 1, lastCol).getDisplayValues()[0]
+    .map(h => String(h).trim().toLowerCase());
+
+  const colIndex = (name) => headers.indexOf(name.toLowerCase()) + 1;
+
+  let statusCol = colIndex("Status");
+  let msgCol    = colIndex("StatusMessage"); // ✅ matches your header exactly
+  let sentAtCol = colIndex("SentAt");        // ✅ matches your header exactly
+
+  // If any column missing, create at the end
+  if (!statusCol) {
+    statusCol = sheet.getLastColumn() + 1;
+    sheet.getRange(1, statusCol).setValue("Status");
+  }
+  if (!msgCol) {
+    msgCol = sheet.getLastColumn() + 1;
+    sheet.getRange(1, msgCol).setValue("StatusMessage");
+  }
+  if (!sentAtCol) {
+    sentAtCol = sheet.getLastColumn() + 1;
+    sheet.getRange(1, sentAtCol).setValue("SentAt");
+  }
+
+  sheet.getRange(sheetRow, statusCol).setValue(status);
+  sheet.getRange(sheetRow, msgCol).setValue(message || "");
+  sheet.getRange(sheetRow, sentAtCol).setValue(new Date());
+}
+
+
+function formatAsDate_Only_(value, tz) {
+  if (!value) return "";
+
+  // If value is already a Date object
+  if (value instanceof Date && !isNaN(value.getTime())) {
+    return Utilities.formatDate(value, tz, "yyyy-MM-dd");
+  }
+
+  // If it's a string/number, try parsing into Date
+  const d = new Date(value);
+  if (!isNaN(d.getTime())) {
+    return Utilities.formatDate(d, tz, "yyyy-MM-dd");
+  }
+
+  return "";
+}
+
+function alreadyRanToday_FromAccountLog_(scriptName) {
+  const ss = SpreadsheetApp.openById(MASTER_SPREADSHEET_ID_CONFIG);
+  const sh = ss.getSheetByName("AccountLog");
+  if (!sh) return false;
+
+  const account = getAccountEmail_();
+  const tz = Session.getScriptTimeZone();
+  const today = Utilities.formatDate(new Date(), tz, "yyyy-MM-dd");
+
+  const values = sh.getDataRange().getValues();
+  if (values.length < 2) return false;
+
+  // Find row for this email
+  let rowIdx = -1;
+  for (let i = 1; i < values.length; i++) {
+    const email = String(values[i][0] || "").toLowerCase().trim();
+    if (email === account) { rowIdx = i; break; }
+  }
+  if (rowIdx === -1) return false;
+
+  // Column indexes (0-based) for time columns in AccountLog:
+  const COL_TIME = {
+    CLIENT_SEND: 2,       // Column C
+    INTERNAL_WARMUP: 5,   // Column F
+    AUTO_REPLY: 8,         // Column I
+    INBOX_EXPORT: 12
+  };
+
+  const colIdx = COL_TIME[scriptName];
+  if (colIdx === undefined) return false;
+
+  const lastRun = values[rowIdx][colIdx];
+  if (!(lastRun instanceof Date) || isNaN(lastRun.getTime())) return false;
+
+  const lastRunDate = Utilities.formatDate(lastRun, tz, "yyyy-MM-dd");
+  return lastRunDate === today;
+}
+
+function getDayName_() {
+  const tz = Session.getScriptTimeZone();
+  return Utilities.formatDate(new Date(), tz, "EEEE");
+}

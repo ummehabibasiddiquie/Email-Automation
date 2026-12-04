@@ -1,0 +1,195 @@
+/**************************************************
+ * MASTER SCHEDULER CONFIG
+ **************************************************/
+const MASTER_TRIGGER_FN = "masterScheduler";
+
+/**
+ * ✅ NEW: "Due within window" helper
+ * Allows running within X minutes AFTER the scheduled time.
+ * This fixes missed runs when Apps Script trigger executes late.
+ */
+function isDueWithinWindow_(now, hour, minute, windowMin) {
+  const scheduled = new Date(now);
+  scheduled.setHours(hour, minute, 0, 0);
+
+  const diffMs = now.getTime() - scheduled.getTime();
+  return diffMs >= 0 && diffMs <= windowMin * 60 * 1000;
+}
+
+/**************************************************
+ * ONE-TIME INSTALLER
+ * Run this MANUALLY once per account
+ **************************************************/
+function installMasterScheduler() {
+  // Delete only existing masterScheduler trigger
+  ScriptApp.getProjectTriggers().forEach(t => {
+    if (t.getHandlerFunction() === MASTER_TRIGGER_FN) {
+      ScriptApp.deleteTrigger(t);
+    }
+  });
+
+  // Create ONE permanent polling trigger
+  ScriptApp.newTrigger(MASTER_TRIGGER_FN)
+    .timeBased()
+    .everyMinutes(1) // safe value (can be 2 or 5)
+    .create();
+
+  Logger.log("✅ Master Scheduler installed (runs every minute)");
+}
+
+/**************************************************
+ * MASTER SCHEDULER
+ * Runs every minute and decides WHAT to run
+ **************************************************/
+function masterScheduler() {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) {
+    Logger.log("⏳ Scheduler already running, skipping");
+    return;
+  }
+
+  try {
+    const ss = SpreadsheetApp.openById(MASTER_SPREADSHEET_ID_CONFIG);
+    const sh = ss.getSheetByName(SHEETS.SCRIPT_SCHEDULER);
+    if (!sh) throw new Error("Scheduler sheet not found");
+
+    const data = sh.getDataRange().getValues();
+    if (data.length < 2) return;
+
+    const now = new Date();
+    const tz = Session.getScriptTimeZone();
+    const today = Utilities.formatDate(now, tz, "yyyy-MM-dd");
+
+    for (let i = 1; i < data.length; i++) {
+      const scriptName = String(data[i][0] || "").trim();
+      const enabled = String(data[i][1]).toLowerCase() === "true";
+      const hour = Number(data[i][2]);
+      const minute = Number(data[i][3]);
+      const lastRunCell = data[i][4]; // Last Run At (datetime)
+      const lastRunDateStr = formatAsDate_Only_(lastRunCell, tz);
+
+      if (!scriptName || !enabled) continue;
+      if (!Number.isFinite(hour) || !Number.isFinite(minute)) continue;
+
+      /**************************************************
+       * ✅ CHANGE HERE:
+       * BEFORE: exact minute match (easy to miss if trigger is late)
+       * AFTER: 5-min window match (10:00–10:05 is allowed)
+       **************************************************/
+      if (isDueWithinWindow_(now, hour, minute, 5)) {
+
+        const fnName = "run_" + scriptName;
+        if (typeof this[fnName] !== "function") {
+          Logger.log("⚠ Missing wrapper: " + fnName);
+          continue;
+        }
+
+        try {
+          if (alreadyRanToday_FromAccountLog_(scriptName)) {
+            Logger.log(`⏭ Skipping ${scriptName} (already ran today for this account)`);
+
+            // Optional: log skip status too
+            if (scriptName === "CLIENT_SEND") updateAccountLog_("CLIENT_SEND", "SKIPPED", "already ran today");
+            if (scriptName === "INTERNAL_WARMUP") updateAccountLog_("INTERNAL_WARMUP", "SKIPPED", "already ran today");
+            if (scriptName === "AUTO_REPLY") updateAccountLog_("AUTO_REPLY", "SKIPPED", "already ran today", { count: 0 });
+            continue;
+          }
+
+          Logger.log("▶ Running: " + fnName);
+          this[fnName]();
+
+          // Mark as run (store full datetime)
+          sh.getRange(i + 1, 5).setValue(new Date());
+        } catch (e) {
+          Logger.log("❌ Error in " + fnName + ": " + e);
+        }
+      }
+    }
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**************************************************
+ * WRAPPER FUNCTIONS
+ * Scheduler calls ONLY these
+ **************************************************/
+
+function run_CLIENT_SEND() {
+  Logger.log("Today : " + Date());
+  if (shouldSkipBusinessDay_(new Date())) {
+    Logger.log("⏭ Skipping CLIENT_SEND (weekend/holiday)");
+    updateAccountLog_("CLIENT_SEND", "SKIPPED", "weekend/holiday");
+    return {};
+  }
+  try {
+    createClientEmailSchedule();
+    updateAccountLog_("CLIENT_SEND", "SUCCESS", "");
+    return {};
+  } catch (e) {
+    updateAccountLog_("CLIENT_SEND", "ERROR", e);
+    throw e;
+  }
+}
+
+function run_INTERNAL_WARMUP() {
+  if (shouldSkipBusinessDay_(new Date())) {
+    Logger.log("⏭ Skipping INTERNAL_WARMUP (weekend/holiday)");
+    updateAccountLog_("INTERNAL_WARMUP", "SKIPPED", "weekend/holiday");
+    return {};
+  }
+  try {
+    createWarmupEmailSchedule();
+    updateAccountLog_("INTERNAL_WARMUP", "SUCCESS", "");
+    return {};
+  } catch (e) {
+    updateAccountLog_("INTERNAL_WARMUP", "ERROR", e);
+    throw e;
+  }
+}
+
+function run_AUTO_REPLY() {
+  // If business-day skip: do NOT write counts, do NOT return 0/0
+  if (shouldSkipBusinessDay_(new Date())) {
+    updateAccountLog_("AUTO_REPLY", "SKIPPED", "weekend/holiday"); // 👈 no counts payload
+    return; // 👈 undefined so nothing overwrites in sheet/cells
+  }
+
+  try {
+    const res = processUnreadMails(); // { totalReplied, spamReplied } OR undefined if it skipped internally
+
+    // If processUnreadMails() returned nothing (skipped / no config), do NOT update counts
+    if (!res) {
+      updateAccountLog_("AUTO_REPLY", "SKIPPED", "no-run / skipped inside processUnreadMails");
+      return;
+    }
+
+    const replied = Number(res.totalReplied || 0);
+    const spamReplied = Number(res.spamReplied || 0);
+
+    // ✅ Only now write counts (real run only)
+    updateAccountLog_("AUTO_REPLY", "SUCCESS", "", { count: replied, spamCount: spamReplied });
+    return { replied, spamReplied };
+
+  } catch (e) {
+    // On error you can keep counts empty too (so you don't overwrite)
+    updateAccountLog_("AUTO_REPLY", "ERROR", e);
+    throw e;
+  }
+}
+
+
+function run_INBOX_EXPORT() {
+  if (shouldSkipBusinessDay_(new Date())) {
+    updateAccountLog_("INBOX_EXPORT", "SKIPPED", "weekend/holiday");
+    return {};
+  }
+  try {
+    exportUnreadInboxToCentralSheet();  // <-- your main function
+    updateAccountLog_("INBOX_EXPORT", "SUCCESS", "");
+    return {};
+  } catch (e) {
+    updateAccountLog_("INBOX_EXPORT", "ERROR", e);
+    throw e;
+  }
+}
